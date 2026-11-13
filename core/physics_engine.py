@@ -10,7 +10,7 @@ class PhysicsEngine:
     input validation, and state resetting.
     """
 
-    def __init__(self, time_step: float = 0.01) -> None:
+    def __init__(self, time_step: float = 1/365) -> None:
         """
         Initialize the physics engine with default simulation settings and a baseline system template.
 
