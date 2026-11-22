@@ -9,26 +9,31 @@ from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 from core.body_config import BodyConfig, validate_system_config
 from core.physics_engine import PhysicsEngine
 
+
 class CelestialSimulatorUI:
     """
     Tkinter-based graphical user interface for an adaptable celestial mechanics simulator.
     Features a draggable PanedWindow divider between dual orbital plots on the left and
-    stacked control, timeline, and particle list panels on the right.
+    stacked control, timeline, and particle list panels on the right. Reads simulation
+    positions and orbital elements through PhysicsEngine methods while owning UI visual metadata.
     """
 
-    def __init__(self, root: tk.Tk) -> None:
+    def __init__(self, root: tk.Tk, physics: Optional[PhysicsEngine] = None,) -> None:
         """Initialize the main window, physics backend, layout panes, and animation loop."""
         self.root = root
         self.root.title("Adaptable N-Body Celestial Mechanics Simulator")
         self.root.geometry("1440x820")
         self.root.minsize(960, 600)
 
-        try:
-            self.physics = PhysicsEngine(time_step=1.0 / 365.0)
-        except Exception as e:
-            messagebox.showerror("Initialization Error", f"Failed to initialize physics engine:\n{e}")
-            self.root.destroy()
-            return
+        if physics is None:
+            try:
+                physics = PhysicsEngine(time_step=1.0 / 365.0)
+            except Exception as e:
+                messagebox.showerror("Initialization Error", f"Failed to initialize physics engine:\n{e}")
+                self.root.destroy()
+                return
+
+        self.physics = physics
 
         # Simulation starts paused at launch so the user starts it manually.
         self.is_running = False
@@ -37,6 +42,11 @@ class CelestialSimulatorUI:
         self.focused_particle_idx = 3
         self.particle_row_widgets: List[Dict[str, object]] = []
 
+        self.body_names: List[str] = []
+        self.body_primaries: List[Optional[int]] = []
+        self.body_colors: List[str] = []
+
+        self._init_ui_state_from_engine()
         self._create_main_layout()
         self._rebuild_particle_list_ui()
         self._initialize_dynamic_plots()
@@ -85,7 +95,7 @@ class CelestialSimulatorUI:
         self.btn_toggle = ttk.Button(control_frame, text="Start", command=self.toggle_simulation)
         self.btn_toggle.pack(side=tk.LEFT, padx=(0, 5))
 
-        btn_reset = ttk.Button(control_frame, text="Reset time", command=self.reset_simulation)
+        btn_reset = ttk.Button(control_frame, text="Reset", command=self.reset_simulation)
         btn_reset.pack(side=tk.LEFT, padx=5)
 
         ttk.Separator(control_frame, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
@@ -140,12 +150,12 @@ class CelestialSimulatorUI:
         self.fig.subplots_adjust(wspace=0.28, left=0.09, right=0.97, top=0.90, bottom=0.11)
 
         self._style_axes(self.ax_system, "System-Wide Orbital View", border_color="#454568")
-        self.ax_system.set_xlabel("X Position (AU)", color="white", fontsize=9)
-        self.ax_system.set_ylabel("Y Position (AU)", color="white", fontsize=9)
+        self.ax_system.set_xlabel("AU", color="white", fontsize=10)
+        self.ax_system.set_ylabel("AU", color="white", fontsize=10)
 
         self._style_axes(self.ax_planet, "Local Neighborhood View", border_color="#454568")
-        self.ax_planet.set_xlabel("Relative ΔX (AU)", color="white", fontsize=9)
-        self.ax_planet.set_ylabel("Relative ΔY (AU)", color="white", fontsize=9)
+        self.ax_planet.set_xlabel("AU", color="white", fontsize=10)
+        self.ax_planet.set_ylabel("AU", color="white", fontsize=10)
 
         self.local_center_plot = None
         self.local_satellite_plots: List[Tuple[int, object]] = []
@@ -156,67 +166,6 @@ class CelestialSimulatorUI:
         canvas_widget.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
         # Override the default figsize pixel request so the plot pane can shrink freely.
         canvas_widget.configure(width=1, height=1)
-
-    def _rebuild_local_view_artists(self) -> None:
-        """Rebuild local view line artists and legend dynamically using BodyConfig attributes."""
-        while self.ax_planet.lines:
-            self.ax_planet.lines[0].remove()
-
-        self.local_satellite_plots.clear()
-        config: List[BodyConfig] = getattr(self.physics, "_current_config", [])
-        num_particles = len(self.physics.sim.particles)
-        center_idx = self.focused_particle_idx if self.focused_particle_idx < num_particles else 0
-        defaults = self._default_palette_for_count(max(1, num_particles))
-
-        center_cfg = config[center_idx] if center_idx < len(config) else None
-        center_color = center_cfg.color if center_cfg and center_cfg.color else defaults[center_idx]
-        center_mass = self.physics.sim.particles[center_idx].m if num_particles > 0 else 1.0
-        center_label = center_cfg.name if center_cfg else f"Body {center_idx}"
-
-        self.local_center_plot, = self.ax_planet.plot(
-            [0],
-            [0],
-            marker="o",
-            markersize=self._calculate_marker_size(center_mass),
-            color=center_color,
-            linestyle="None",
-            label=center_label,
-        )
-
-        for sat_idx, cfg in enumerate(config):
-            if cfg.primary is not None and cfg.primary == center_idx and sat_idx < num_particles and sat_idx != center_idx:
-                sat_color = cfg.color or defaults[sat_idx]
-                sat_mass = self.physics.sim.particles[sat_idx].m
-                sat_line, = self.ax_planet.plot(
-                    [],
-                    [],
-                    marker="o",
-                    markersize=self._calculate_marker_size(sat_mass),
-                    color=sat_color,
-                    linestyle="None",
-                    label=cfg.name,
-                )
-                self.local_satellite_plots.append((sat_idx, sat_line))
-
-        if center_idx != 0 and num_particles > 0:
-            anchor_cfg = config[0] if config else None
-            anchor_color = anchor_cfg.color if anchor_cfg and anchor_cfg.color else defaults[0]
-            anchor_label = anchor_cfg.name if anchor_cfg else "Anchor"
-            self.edge_anchor_marker, = self.ax_planet.plot(
-                [],
-                [],
-                marker="*",
-                markersize=10,
-                color=anchor_color,
-                linestyle="None",
-                label=f"{anchor_label} Direction",
-            )
-        else:
-            self.edge_anchor_marker = None
-
-        self.ax_planet.legend(
-            loc="upper right", facecolor="#22223b", edgecolor="#454568", labelcolor="white", fontsize=8
-        )
 
     def _create_particle_editor_panel(self, parent: ttk.Frame) -> None:
         """Create a scrollable particle list with horizontal and vertical scroll support."""
@@ -247,15 +196,92 @@ class CelestialSimulatorUI:
             self.particles_list_inner, text="+ Add Particle", command=self._add_particle_row
         )
 
+    def _default_hex_color(self, index: int, total: int) -> str:
+        """Return a default hex color from Matplotlib's tab10 palette for particle index."""
+        cmap = plt.get_cmap("tab10")
+        rgba = cmap(index / max(1, total - 1))
+        return mcolors.to_hex(rgba)
+
+    def _default_palette_for_count(self, total: int) -> List[str]:
+        """Generate fallback hex colors for a list of total particles."""
+        return [self._default_hex_color(i, max(1, total)) for i in range(max(1, total))]
+
+    def _normalize_color_hex(self, raw_color: str, fallback_idx: int = 0) -> str:
+        """Normalize a color string to #rrggbb or fall back to the default palette color."""
+        fallback = self._default_hex_color(fallback_idx, max(1, len(self.particle_row_widgets)))
+        try:
+            return BodyConfig.normalize_color(raw_color, fallback_hex=fallback)
+        except ValueError:
+            return fallback
+
+    def _pick_row_color(self, row_data: Dict[str, object]) -> None:
+        """Open the system color picker and sync the selected hex value to the row."""
+        current_hex = self._normalize_color_hex(row_data["color"].get())
+        _, picked_hex = colorchooser.askcolor(color=current_hex, title="Select Particle Color", parent=self.root)
+        if picked_hex:
+            row_data["color"].set(picked_hex)
+            self._sync_color_swatch(row_data)
+
+    def _sync_color_swatch(self, row_data: Dict[str, object]) -> None:
+        """Update the row's color preview button background to match its hex entry."""
+        swatch = row_data.get("color_btn")
+        if swatch is None:
+            return
+        preview_hex = self._normalize_color_hex(row_data["color"].get())
+        try:
+            swatch.configure(bg=preview_hex, activebackground=preview_hex)
+        except tk.TclError:
+            pass
+
+    def _sync_ui_metadata_from_configs(self, configs: List[BodyConfig]) -> None:
+        """Store UI-only metadata (names, primaries, and hex colors) without storing config in physics."""
+        defaults = self._default_palette_for_count(len(configs))
+        self.body_names = [cfg.name for cfg in configs]
+        self.body_primaries = [cfg.primary for cfg in configs]
+        self.body_colors = [
+            self._normalize_color_hex(cfg.color or defaults[idx], fallback_idx=idx)
+            for idx, cfg in enumerate(configs)
+        ]
+
+    def _init_ui_state_from_engine(self) -> None:
+        """Initialize UI body metadata directly from PhysicsEngine methods."""
+        names = self.physics.get_body_names()
+        inferred_primaries = self.physics.infer_primaries()
+        count = max(len(names), len(inferred_primaries))
+        defaults = self._default_palette_for_count(max(1, count))
+
+        self.body_names = [
+            names[i] if i < len(names) else f"Body {i}"
+            for i in range(count)
+        ]
+        self.body_primaries = [
+            inferred_primaries[i] if i < len(inferred_primaries) else None
+            for i in range(count)
+        ]
+        self.body_colors = [defaults[i] for i in range(count)]
+
+    def _snapshot_from_simulation(self) -> List[BodyConfig]:
+        """Build BodyConfig rows from PhysicsEngine elements and UI-owned visual metadata."""
+        elements = self.physics.get_orbital_elements(primaries=self.body_primaries)
+        count = len(elements)
+        defaults = self._default_palette_for_count(max(1, count))
+        rows: List[BodyConfig] = []
+
+        for idx, (mass, a, e, inc) in enumerate(elements):
+            name = self.body_names[idx] if idx < len(self.body_names) else f"Body {idx}"
+            primary = self.body_primaries[idx] if idx < len(self.body_primaries) else None
+            color = self.body_colors[idx] if idx < len(self.body_colors) else defaults[idx]
+            rows.append(
+                BodyConfig(name=name, m=mass, a=a, e=e, inc=inc, primary=primary, color=color)
+            )
+        return rows
+
     def _rebuild_particle_list_ui(self) -> None:
-        """Populate particle rows from the active BodyConfig list."""
+        """Populate particle rows from PhysicsEngine orbital elements and UI display metadata."""
         for child in self.particles_list_inner.winfo_children():
             if child is not self.add_particle_btn:
                 child.destroy()
         self.particle_row_widgets.clear()
-
-        config: List[BodyConfig] = getattr(self.physics, "_current_config", [])
-        defaults = self._default_palette_for_count(len(config))
 
         headers = ["#", "Name", "Mass (Msun)", "a (AU)", "e", "inc (rad)", "Pri", "Color", "", "View", ""]
         for col_idx, text in enumerate(headers):
@@ -263,11 +289,8 @@ class CelestialSimulatorUI:
                 row=0, column=col_idx, padx=2, pady=(0, 4), sticky=tk.W
             )
 
-        for idx, cfg in enumerate(config):
-            row_cfg = cfg if cfg.color else BodyConfig(
-                name=cfg.name, m=cfg.m, a=cfg.a, e=cfg.e, inc=cfg.inc, primary=cfg.primary, color=defaults[idx]
-            )
-            self._insert_particle_row(row_num=idx + 1, cfg=row_cfg)
+        for idx, cfg in enumerate(self._snapshot_from_simulation()):
+            self._insert_particle_row(row_num=idx + 1, cfg=cfg)
 
         self._position_add_button()
 
@@ -447,43 +470,6 @@ class CelestialSimulatorUI:
 
         return validated
 
-    def _default_hex_color(self, index: int, total: int) -> str:
-        """Return a default hex color from Matplotlib's tab10 palette for particle index."""
-        cmap = plt.get_cmap("tab10")
-        rgba = cmap(index / max(1, total - 1))
-        return mcolors.to_hex(rgba)
-
-    def _default_palette_for_count(self, total: int) -> List[str]:
-        """Generate fallback hex colors for a list of total particles."""
-        return [self._default_hex_color(i, max(1, total)) for i in range(max(1, total))]
-
-    def _normalize_color_hex(self, raw_color: str, fallback_idx: int = 0) -> str:
-        """Normalize a color string to #rrggbb or fall back to the default palette color."""
-        fallback = self._default_hex_color(fallback_idx, max(1, len(self.particle_row_widgets)))
-        try:
-            return BodyConfig.normalize_color(raw_color, fallback_hex=fallback)
-        except ValueError:
-            return fallback
-
-    def _pick_row_color(self, row_data: Dict[str, object]) -> None:
-        """Open the system color picker and sync the selected hex value to the row."""
-        current_hex = self._normalize_color_hex(row_data["color"].get())
-        _, picked_hex = colorchooser.askcolor(color=current_hex, title="Select Particle Color", parent=self.root)
-        if picked_hex:
-            row_data["color"].set(picked_hex)
-            self._sync_color_swatch(row_data)
-
-    def _sync_color_swatch(self, row_data: Dict[str, object]) -> None:
-        """Update the row's color preview button background to match its hex entry."""
-        swatch = row_data.get("color_btn")
-        if swatch is None:
-            return
-        preview_hex = self._normalize_color_hex(row_data["color"].get())
-        try:
-            swatch.configure(bg=preview_hex, activebackground=preview_hex)
-        except tk.TclError:
-            pass
-
     def _calculate_marker_size(self, mass: float) -> float:
         """Calculate marker size from mass: 14.0 + 1.5 * log10(mass)."""
         if mass <= 0:
@@ -491,50 +477,121 @@ class CelestialSimulatorUI:
         return max(2.0, 14.0 + 1.5 * np.log10(mass))
 
     def _update_local_view_limits(self) -> None:
-        """Compute local view limits once from satellites of the focused BodyConfig using apapsis + 10%."""
-        config: List[BodyConfig] = getattr(self.physics, "_current_config", [])
-        num_particles = len(config)
+        """Compute local view limits from PhysicsEngine orbital elements using a * (1 + e) + 10%."""
+        elements = self.physics.get_orbital_elements(primaries=self.body_primaries)
+        num_particles = len(elements)
+        if num_particles == 0:
+            self.zoom_radius = 1.10
+            self.ax_planet.set_xlim(-1.10, 1.10)
+            self.ax_planet.set_ylim(-1.10, 1.10)
+            return
+
         if self.focused_particle_idx >= num_particles:
             self.focused_particle_idx = 0
 
-        focused_cfg = config[self.focused_particle_idx] if config else None
-        focused_name = focused_cfg.name if focused_cfg else "Body"
+        focused_name = (
+            self.body_names[self.focused_particle_idx]
+            if self.focused_particle_idx < len(self.body_names)
+            else f"Body {self.focused_particle_idx}"
+        )
         self.ax_planet.set_title(f"Local View: {focused_name}", color="white", fontsize=11, pad=10)
 
-        satellite_apapses = [
-            cfg.apapsis for cfg in config if cfg.primary is not None and cfg.primary == self.focused_particle_idx
-        ]
+        satellite_apapses: List[float] = []
+        for idx, (_, sat_a, sat_e, _) in enumerate(elements):
+            pri = self.body_primaries[idx] if idx < len(self.body_primaries) else None
+            if pri is not None and pri == self.focused_particle_idx:
+                satellite_apapses.append(sat_a * (1.0 + sat_e))
 
         if satellite_apapses:
             local_limit = max(satellite_apapses) * 1.10
-        elif focused_cfg is not None and focused_cfg.a > 0:
-            local_limit = focused_cfg.apapsis * 1.10
         else:
-            local_limit = 1.10
+            _, own_a, own_e, _ = elements[self.focused_particle_idx]
+            local_limit = (own_a * (1.0 + own_e)) * 1.10 if own_a > 0 else 1.10
 
         self.zoom_radius = local_limit
         self.ax_planet.set_xlim(-local_limit, local_limit)
         self.ax_planet.set_ylim(-local_limit, local_limit)
 
+    def _rebuild_local_view_artists(self) -> None:
+        """Rebuild local view artists and legend from PhysicsEngine orbital elements and UI metadata."""
+        while self.ax_planet.lines:
+            self.ax_planet.lines[0].remove()
+
+        self.local_satellite_plots.clear()
+        elements = self.physics.get_orbital_elements(primaries=self.body_primaries)
+        num_particles = len(elements)
+        if num_particles == 0:
+            self.edge_anchor_marker = None
+            return
+
+        center_idx = self.focused_particle_idx if self.focused_particle_idx < num_particles else 0
+        defaults = self._default_palette_for_count(num_particles)
+
+        center_mass, _, _, _ = elements[center_idx]
+        center_color = self.body_colors[center_idx] if center_idx < len(self.body_colors) else defaults[center_idx]
+        center_label = self.body_names[center_idx] if center_idx < len(self.body_names) else f"Body {center_idx}"
+
+        self.local_center_plot, = self.ax_planet.plot(
+            [0],
+            [0],
+            marker="o",
+            markersize=self._calculate_marker_size(center_mass),
+            color=center_color,
+            linestyle="None",
+            label=center_label,
+        )
+
+        for sat_idx, (sat_mass, _, _, _) in enumerate(elements):
+            pri = self.body_primaries[sat_idx] if sat_idx < len(self.body_primaries) else None
+            if pri is not None and pri == center_idx and sat_idx != center_idx:
+                sat_color = self.body_colors[sat_idx] if sat_idx < len(self.body_colors) else defaults[sat_idx]
+                sat_label = self.body_names[sat_idx] if sat_idx < len(self.body_names) else f"Body {sat_idx}"
+                sat_line, = self.ax_planet.plot(
+                    [],
+                    [],
+                    marker="o",
+                    markersize=self._calculate_marker_size(sat_mass),
+                    color=sat_color,
+                    linestyle="None",
+                    label=sat_label,
+                )
+                self.local_satellite_plots.append((sat_idx, sat_line))
+
+        if center_idx != 0:
+            anchor_color = self.body_colors[0] if self.body_colors else defaults[0]
+            anchor_label = self.body_names[0] if self.body_names else "Anchor"
+            self.edge_anchor_marker, = self.ax_planet.plot(
+                [],
+                [],
+                marker="*",
+                markersize=10,
+                color=anchor_color,
+                linestyle="None",
+                label=f"{anchor_label} Direction",
+            )
+        else:
+            self.edge_anchor_marker = None
+
+        self.ax_planet.legend(
+            loc="upper right", facecolor="#22223b", edgecolor="#454568", labelcolor="white", fontsize=8
+        )
+
     def _initialize_dynamic_plots(self) -> None:
-        """Create system plot artists and calculate system/local plot limits once from BodyConfig."""
+        """Create system plot artists and compute apapsis limits using PhysicsEngine orbital elements."""
         while self.ax_system.lines:
             self.ax_system.lines[0].remove()
 
         self.sys_particle_plots = []
-        particles = self.physics.sim.particles
-        num_particles = len(particles)
-        config: List[BodyConfig] = getattr(self.physics, "_current_config", [])
+        elements = self.physics.get_orbital_elements(primaries=self.body_primaries)
+        num_particles = len(elements)
         defaults = self._default_palette_for_count(max(1, num_particles))
 
-        for i in range(num_particles):
-            cfg = config[i] if i < len(config) else None
-            color = cfg.color if cfg and cfg.color else defaults[i]
-            label = cfg.name if cfg else f"Body {i}"
-            marker_size = self._calculate_marker_size(particles[i].m)
+        for i, (mass, _, _, _) in enumerate(elements):
+            color = self.body_colors[i] if i < len(self.body_colors) else defaults[i]
+            label = self.body_names[i] if i < len(self.body_names) else f"Body {i}"
 
             line, = self.ax_system.plot(
-                [], [], marker="o", markersize=marker_size, color=color, linestyle="None", label=label
+                [], [], marker="o", markersize=self._calculate_marker_size(mass), color=color, linestyle="None", label=label
             )
             self.sys_particle_plots.append(line)
 
@@ -543,12 +600,14 @@ class CelestialSimulatorUI:
         )
 
         apapses: List[float] = []
-        for i, cfg in enumerate(config):
-            if i == 0 or cfg.primary is None or cfg.primary == 0:
-                apapses.append(cfg.apapsis)
+        for i, (_, a, e, _) in enumerate(elements):
+            own_apapsis = a * (1.0 + e)
+            pri = self.body_primaries[i] if i < len(self.body_primaries) else None
+            if i == 0 or pri is None or pri == 0 or pri >= num_particles:
+                apapses.append(own_apapsis)
             else:
-                primary_cfg = config[cfg.primary]
-                apapses.append(primary_cfg.apapsis + cfg.apapsis)
+                _, pri_a, pri_e, _ = elements[pri]
+                apapses.append((pri_a * (1.0 + pri_e)) + own_apapsis)
 
         max_sys_apapsis = max(apapses) if apapses else 1.0
         sys_limit = max_sys_apapsis * 1.10
@@ -576,9 +635,10 @@ class CelestialSimulatorUI:
         self._update_timeline_display()
 
     def reset_simulation(self) -> None:
-        """Apply validated BodyConfig rows, reset time to 0, pause, and redraw plots."""
+        """Send UI rows to PhysicsEngine, sync UI metadata, reset time to 0, and redraw plots."""
         try:
             updated_config: List[BodyConfig] = self._collect_config_from_ui()
+            self._sync_ui_metadata_from_configs(updated_config)
             self.physics.set_custom_system(updated_config)
             self.speed_slider.set(1.0)
             self.speed_multiplier = 1.0
@@ -598,8 +658,8 @@ class CelestialSimulatorUI:
         self.speed_label.config(text=f"{self.speed_multiplier:.1f} day/s")
 
     def _update_timeline_display(self) -> None:
-        """Update elapsed time label and annual progress bar."""
-        sim_time_years = self.physics.sim.t
+        """Update elapsed time label and annual progress bar using PhysicsEngine simulation time."""
+        sim_time_years = self.physics.get_sim_time()
         total_days = int(round(sim_time_years * 365.0))
         current_year = (total_days // 365) + 1
         day_of_year = (total_days % 365) + 1
@@ -624,7 +684,6 @@ class CelestialSimulatorUI:
             if i < len(self.sys_particle_plots):
                 self.sys_particle_plots[i].set_data([x], [y])
 
-        config: List[BodyConfig] = getattr(self.physics, "_current_config", [])
         center_idx = self.focused_particle_idx if self.focused_particle_idx < num_particles else 0
         anchor_idx = 0
 
