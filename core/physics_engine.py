@@ -11,15 +11,32 @@ class PhysicsEngine:
     naming, and state resetting. Base time step defaults to 1/365 year (1 day).
     """
 
-    def __init__(self, time_step: float = 1.0 / 365.0) -> None:
+    def __init__(self, time_step: float = 1.0 / 365.0, nasa_system: bool = True) -> None:
         """Initialize the physics engine with a default time step and baseline solar system."""
         self.set_time_step(time_step)
         self._current_config: List[BodyConfig] = []
         self._body_names: List[str] = []
-        self.load_default_system()
+        if nasa_system:
+            self.load_solar_system()
+        else:
+            self.load_default_system()
 
     def load_default_system(self) -> None:
         """Load the default Solar System configuration with separate Earth and Moon bodies."""
+        default_bodies: List[BodyConfig] = [
+            BodyConfig(name="Sun", m=1.0, a=0.0, e=0.0, inc=0.0, primary=None),
+            BodyConfig(name="Mercury", m=1.66e-7, a=0.387, e=0.205, inc=0.063, primary=None),
+            BodyConfig(name="Venus", m=2.45e-6, a=0.723, e=0.007, inc=0.059, primary=None),
+            BodyConfig(name="Earth", m=3.00e-6, a=1.000, e=0.0167, inc=0.000, primary=None),
+            BodyConfig(name="Moon", m=3.69e-8, a=0.00257, e=0.055, inc=0.089, primary=3),
+            BodyConfig(name="Mars", m=3.23e-7, a=1.524, e=0.093, inc=0.032, primary=None),
+            BodyConfig(name="Phobos", m=5.341e-15, a=6.2689e-05, e=0.015185, inc=0.44776, primary=5),
+            BodyConfig(name="Deimos", m=7.245e-16, a=0.00015682, e=0.00035065, inc=0.42078, primary=5),
+        ]
+        self.set_custom_system(default_bodies)
+
+    def load_solar_system(self):
+        """Load the real solar system from NASA database"""
         try:
             sim = rebound.Simulation()
             sim.units = ("AU", "Msun", "yr")
@@ -33,17 +50,7 @@ class PhysicsEngine:
             self._body_names = ["Sun", "Mercury", "Venus", "Earth", "Moon", "Mars", "Phobos", "Deimos"]
             self._current_config = []
         except Exception:
-            default_bodies: List[BodyConfig] = [
-                BodyConfig(name="Sun", m=1.0, a=0.0, e=0.0, inc=0.0, primary=None),
-                BodyConfig(name="Mercury", m=1.66e-7, a=0.387, e=0.205, inc=0.063, primary=None),
-                BodyConfig(name="Venus", m=2.45e-6, a=0.723, e=0.007, inc=0.059, primary=None),
-                BodyConfig(name="Earth", m=3.00e-6, a=1.000, e=0.0167, inc=0.000, primary=None),
-                BodyConfig(name="Moon", m=3.69e-8, a=0.00257, e=0.055, inc=0.089, primary=3),
-                BodyConfig(name="Mars", m=3.23e-7, a=1.524, e=0.093, inc=0.032, primary=None),
-                BodyConfig(name="Phobos", m=5.341e-15, a=6.2689e-05, e=0.015185, inc=0.44776, primary=5),
-                BodyConfig(name="Deimos", m=7.245e-16, a=0.00015682, e=0.00035065, inc=0.42078, primary=5),
-            ]
-            self.set_custom_system(default_bodies)
+            self.load_default_system()
 
     def set_custom_system(
         self,
