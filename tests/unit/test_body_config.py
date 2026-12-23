@@ -1,162 +1,162 @@
-import unittest
+import math
+import re
 
-import numpy as np
 import pytest
 
 from core.body_config import BodyConfig, validate_system_config
 
+NUMERIC_ERROR = "numeric fields must be valid numbers"
 
-class TestPhysicsEngine(unittest.TestCase):
+def make(index=0, raw=None, count=2):
+    """Thin wrapper so tests don't repeat positional magic arguments."""
+    return BodyConfig.from_raw(index, raw or {}, count)
 
-    def test_apapsis_for_elliptical_orbit(self):
+class TestApapsis:
+    def test_elliptical_orbit(self):
         # Arrange
         body = BodyConfig(name="Planet", m=1e-6, a=2.0, e=0.25, inc=0.0)
-
         # Act
-        result = body.apapsis
-
+        apapsis = body.apapsis
         # Assert
-        assert result == pytest.approx(2.5)
+        assert apapsis == pytest.approx(2.5)
 
-    def test_normalize_color(self):
-        # Arrange
-        color1, color2 = "#ABC", "AABBCC"
-
+class TestNormalizeColor:
+    @pytest.mark.parametrize("color", ["#ABC", "AABBCC"])
+    def test_normalizes_to_lowercase_long_hex(self, color):
         # Act
-        result1 = BodyConfig.normalize_color(color1, "#ffffff")
-        result2 = BodyConfig.normalize_color(color2, "#ffffff")
-
+        normalized_color = BodyConfig.normalize_color(color, "#ffffff")
         # Assert
-        assert result1 == "#aabbcc" and result2 == "#aabbcc"
+        assert normalized_color == "#aabbcc"
 
-    def test_normalize_color_fallback(self):
-        # Arrange
-        color1 = ""
-
+    @pytest.mark.parametrize("color", ["", None])
+    def test_empty_uses_fallback(self, color):
         # Act
-        result1 = BodyConfig.normalize_color(color1, "#123456")
-
+        normalized_color = BodyConfig.normalize_color(color, "#123456")
         # Assert
-        assert result1 == "#123456"
+        assert normalized_color == "#123456"
 
-    def test_normalize_color_wrong(self):
+    def test_invalid_hex_raises(self):
         # Arrange
-        color1 = "#xyzxyz"
-
+        invalid_color = "#xyzxyz"
         # Act & Assert
-        with self.assertRaises(ValueError):
-            BodyConfig.normalize_color(color1, "#123456")
+        with pytest.raises(ValueError):
+            BodyConfig.normalize_color(invalid_color, "#123456")
 
-    def test_from_raw(self):
+class TestFromRaw:
+    def test_parses_strings_and_generates_default_name(self):
         # Arrange
         raw = {"name": " ", "m": "1.66e-7", "a": "0.387", "e": "0.205", "inc": "0.0", "primary": None}
-
         # Act
         body = BodyConfig.from_raw(1, raw, 2)
-
         # Assert
-        assert BodyConfig(name="Body 1", m=1.66e-7, a=0.387, e=0.205, inc=0.0, primary=None) == body
+        assert body == BodyConfig(name="Body 1", m=1.66e-7, a=0.387, e=0.205, inc=0.0, primary=None)
 
-    def test_from_raw_different_mass(self):
-        # Arrange
-        raw_negative = {"m": "-5"}
-        raw_zero = {"m": 0}
-        raw_literal = {"m": "abc"}
-
+    # ---- mass
+    @pytest.mark.parametrize("m", ["-5", 0])
+    def test_rejects_non_positive_mass(self, m):
         # Act & Assert
-        with self.assertRaisesRegex(ValueError, f"mass must be greater than zero"):
-            BodyConfig.from_raw(0, raw_negative, 2)
-            with self.assertRaisesRegex(ValueError, f"mass must be greater than zero"):
-                BodyConfig.from_raw(0, raw_zero, 2)
-                with self.assertRaisesRegex(ValueError, f"numeric fields must be valid numbers"):
-                    BodyConfig.from_raw(0, raw_literal, 2)
+        with pytest.raises(ValueError, match="mass must be greater than zero"):
+            make(raw={"m": m})
 
-    def test_from_raw_different_e(self):
+    # ---- eccentricity
+    @pytest.mark.parametrize("e", [0.0, 0.999])
+    def test_accepts_valid_eccentricity(self, e):
         # Arrange
-        raw_zero = {"e": 0.0}
-        raw_big = {"e": 0.999}
-        raw_one = {"e": 1}
-        raw_negative = {"e": -0.1}
-        raw_literal = {"e": "abc"}
-
+        raw = {"e": e}
         # Act
-        BodyConfig.from_raw(0, raw_zero, 2)
-        BodyConfig.from_raw(0, raw_big, 2)
-
+        body = make(raw=raw)
         # Assert
-        with self.assertRaisesRegex(ValueError, f"eccentricity must be in"):
-            BodyConfig.from_raw(0, raw_one, 2)
-            with self.assertRaisesRegex(ValueError, f"eccentricity must be in"):
-                BodyConfig.from_raw(0, raw_negative, 2)
-                with self.assertRaisesRegex(ValueError, f"numeric fields must be valid numbers"):
-                    BodyConfig.from_raw(0, raw_literal, 2)
+        assert body.e == pytest.approx(e)
 
-    def test_from_raw_different_inc(self):
+    @pytest.mark.parametrize("e", [1, -0.1])
+    def test_rejects_out_of_range_eccentricity(self, e):
+        # Act & Assert
+        with pytest.raises(ValueError, match="eccentricity must be in"):
+            make(raw={"e": e})
+
+    # ---- inclination
+    @pytest.mark.parametrize("inc", [math.pi, -math.pi])
+    def test_accepts_boundary_inclination(self, inc):
         # Arrange
-        raw_pi = {"inc": np.pi}
-        raw_minus_pi = {"inc": -np.pi}
-        raw_pi_plus = {"inc": np.pi+0.01}
-        raw_minus_pi_minus = {"inc": -np.pi-0.01}
-        raw_literal = {"inc": "abc"}
-
+        raw = {"inc": inc}
         # Act
-        BodyConfig.from_raw(0, raw_pi, 2)
-        BodyConfig.from_raw(0, raw_minus_pi, 2)
-
+        body = make(raw=raw)
         # Assert
-        with self.assertRaisesRegex(ValueError, "inclination must be between -pi and pi radians"):
-            BodyConfig.from_raw(0, raw_pi_plus, 2)
-            with self.assertRaisesRegex(ValueError, "inclination must be between -pi and pi radians"):
-                BodyConfig.from_raw(0, raw_minus_pi_minus, 2)
-                with self.assertRaisesRegex(ValueError, f"numeric fields must be valid numbers."):
-                    BodyConfig.from_raw(0, raw_literal, 2)
+        assert body.inc == pytest.approx(inc)
 
-    def test_from_raw_different_a(self):
+    @pytest.mark.parametrize("inc", [math.pi + 0.01, -math.pi - 0.01], ids=["+pi+eps", "-pi-eps"])
+    def test_rejects_out_of_range_inclination(self, inc):
+        # Act & Assert
+        with pytest.raises(ValueError, match="inclination must be between -pi and pi radians"):
+            make(raw={"inc": inc})
+
+    # ---- semi-major axis
+    @pytest.mark.parametrize("index, a", [(0, 0), (0, 2), (1, 2)],
+                             ids=["primary-zero", "primary-positive", "secondary-positive"])
+    def test_accepts_valid_semi_major_axis(self, index, a):
         # Arrange
-        raw_zero = {"a": 0}
-        raw_plus = {"a": 2}
-        raw_minus = {"a": -3}
-        raw_literal = {"a": "abc"}
-
+        raw = {"a": a}
         # Act
-        BodyConfig.from_raw(0, raw_zero, 2)
-        BodyConfig.from_raw(0, raw_plus, 2)
-        BodyConfig.from_raw(1, raw_plus, 2)
-
+        body = make(index=index, raw=raw)
         # Assert
-        with self.assertRaisesRegex(ValueError, "non-primary body must have semi-major axis > 0"):
-            BodyConfig.from_raw(1, raw_zero, 2)
-            with self.assertRaisesRegex(ValueError, "semi-major axis cannot be negative"):
-                BodyConfig.from_raw(0, raw_minus, 2)
-                with self.assertRaisesRegex(ValueError, f"numeric fields must be valid numbers."):
-                    BodyConfig.from_raw(0, raw_literal, 2)
+        assert body.a == pytest.approx(a)
 
-    def test_from_raw_different_primary(self):
+    def test_non_primary_requires_positive_axis(self):
+        # Act & Assert
+        with pytest.raises(ValueError, match="non-primary body must have semi-major axis > 0"):
+            make(index=1, raw={"a": 0})
+
+    def test_rejects_negative_axis(self):
+        # Act & Assert
+        with pytest.raises(ValueError, match="semi-major axis cannot be negative"):
+            make(index=0, raw={"a": -3})
+
+    # ---- primary
+    @pytest.mark.parametrize("primary", [0, 1])
+    def test_accepts_valid_primary(self, primary):
         # Arrange
-        raw_zero = {"a": 1, "primary": 0}
-        raw_one = {"a": 1, "primary": 1}
-        raw_big = {"a": 1, "primary": 5}
-        raw_minus = {"a": 1, "primary": -3}
-        raw_literal = {"a": 1, "primary": "adv"}
-
+        raw = {"a": 1, "primary": primary}
         # Act
-        BodyConfig.from_raw(2, raw_zero, 3)
-        BodyConfig.from_raw(2, raw_one, 3)
-
+        body = make(index=2, raw=raw, count=3)
         # Assert
-        with self.assertRaisesRegex(ValueError, "primary body cannot have a parent primary"):
-            BodyConfig.from_raw(0, raw_one, 2)
-            with self.assertRaisesRegex(ValueError, "invalid primary index"):
-                BodyConfig.from_raw(2, raw_minus, 2)
-                with self.assertRaisesRegex(ValueError, "invalid primary index"):
-                    BodyConfig.from_raw(2, raw_big, 2)
-                    with self.assertRaisesRegex(ValueError, f"numeric fields must be valid numbers."):
-                        BodyConfig.from_raw(0, raw_literal, 2)
+        assert body.primary == primary
 
-    def test_validate_system_config_empty(self):
-        # Assert
-        with self.assertRaisesRegex(ValueError, "System configuration cannot be empty"):
-            validate_system_config([])
+    def test_primary_body_cannot_have_parent(self):
+        # Arrange
+        raw = {"primary": 1}
+        # Act & Assert
+        with pytest.raises(ValueError, match="primary body cannot have a parent primary"):
+            make(raw=raw)
 
-if __name__ == "__main__":
-    unittest.main()
+    @pytest.mark.parametrize("primary", [-3, 2, 5])
+    def test_rejects_invalid_primary_index(self, primary):
+        # Arrange
+        raw = {"a": 1, "primary": primary}
+        # Act & Assert
+        with pytest.raises(ValueError, match="invalid primary index"):
+            make(index=2, raw=raw, count=3)
+
+    def test_rejects_non_numeric_primary(self):
+        # Arrange
+        raw = {"a": 1, "primary": "abc"}
+        # Act & Assert
+        with pytest.raises(ValueError, match="primary index must be an integer or empty"):
+            make(index=2, raw=raw, count=3)
+
+    # ---- non-numeric input, one test for all fields
+    @pytest.mark.parametrize("field", ["m", "e", "inc", "a"])
+    def test_rejects_non_numeric_values(self, field):
+        # Arrange
+        raw = {field: "abc"}
+        # Act & Assert
+        with pytest.raises(ValueError, match=re.escape(NUMERIC_ERROR)):
+            make(raw=raw)
+
+
+class TestValidateSystemConfig:
+    def test_empty_config_raises(self):
+        # Arrange
+        empty_list = []
+        # Act & Assert
+        with pytest.raises(ValueError, match="System configuration cannot be empty"):
+            validate_system_config(empty_list)

@@ -92,7 +92,7 @@ class PhysicsEngine:
 
     def step(self, multiplier: float = 1.0) -> None:
         """Advance the N-body simulation forward by one time step scaled by a multiplier."""
-        if multiplier < 0:
+        if not multiplier > 0:
             raise ValueError("Speed multiplier cannot be negative.")
         current_dt = self.dt * multiplier
         self.sim.integrate(self.sim.t + current_dt)
@@ -186,6 +186,6 @@ class PhysicsEngine:
 
     def set_time_step(self, new_dt: float) -> None:
         """Update the base integration time step in years."""
-        if new_dt <= 0:
+        if not new_dt > 0:
             raise ValueError("Time step must be strictly greater than zero.")
         self.dt = new_dt
