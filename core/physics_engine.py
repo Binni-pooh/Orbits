@@ -68,11 +68,12 @@ class PhysicsEngine:
 
         for index, cfg in enumerate(normalized_config):
             if index == 0:
-                sim.add(m=cfg.m)
+                sim.add(name=cfg.name, m=cfg.m)
             elif cfg.primary is not None:
                 primary_particle = sim.particles[cfg.primary]
                 dependent_body = rebound.Particle(
                     simulation=sim,
+                    name=cfg.name,
                     primary=primary_particle,
                     m=cfg.m,
                     a=cfg.a,
@@ -81,7 +82,7 @@ class PhysicsEngine:
                 )
                 sim.add(dependent_body)
             else:
-                sim.add(m=cfg.m, a=cfg.a, e=cfg.e, inc=cfg.inc)
+                sim.add(name=cfg.name, m=cfg.m, a=cfg.a, e=cfg.e, inc=cfg.inc)
 
         sim.move_to_com()
         sim.t = 0.0
